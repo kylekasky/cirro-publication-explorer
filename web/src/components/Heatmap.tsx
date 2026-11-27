@@ -1,5 +1,4 @@
-import { scaleSequential } from "d3-scale";
-import { interpolateBlues } from "d3-scale-chromatic";
+import { cellColors } from "../color";
 import { isBucket, type Grid } from "../model";
 import type { Theme } from "../types";
 import { plural } from "../format";
@@ -17,9 +16,6 @@ interface Props {
  * headers for free, and every count is printed, not just encoded as color.
  */
 export function Heatmap({ grid, themes, theme, year, onSelect }: Props) {
-  // Start the scale a little above white so a count of 1 is still visible.
-  const color = scaleSequential((t: number) => interpolateBlues(0.08 + t * 0.85)).domain([0, Math.max(grid.max, 1)]);
-  const darkText = (value: number) => value / Math.max(grid.max, 1) < 0.55;
   const toggle = (nextTheme: string | null, nextYear: number | null) =>
     nextTheme === theme && nextYear === year ? onSelect(null, null) : onSelect(nextTheme, nextYear);
 
@@ -80,7 +76,7 @@ export function Heatmap({ grid, themes, theme, year, onSelect }: Props) {
                     <button
                       type="button"
                       className={`cell${selected ? " selected" : ""}${value === 0 ? " empty" : ""}`}
-                      style={value > 0 && !isBucket(t.id) ? { background: color(value), color: darkText(value) ? "#0b2545" : "#fff" } : undefined}
+                      style={value > 0 && !isBucket(t.id) ? cellColors(value, grid.max) : undefined}
                       aria-pressed={selected}
                       aria-label={`${t.label}, ${y}: ${plural(value, "publication")}`}
                       disabled={value === 0 && !selected}

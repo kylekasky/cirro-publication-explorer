@@ -39,13 +39,23 @@ def check(records: list[dict], themes: list[dict], raw_count: int) -> None:
                 problems.append(f"{rid}: counted record has no year")
             if r["theme_id"] not in theme_ids:
                 problems.append(f"{rid}: theme {r['theme_id']!r} is not defined")
-        for ref in [r["duplicate_of"], r["about_id"], *r["version_ids"], *r["companion_ids"]]:
-            if ref is not None and ref not in by_id:
+        # Every link must resolve, and the record at the other end must link back.
+        links = [
+            (r["duplicate_of"], "version_ids"),
+            (r["about_id"], "companion_ids"),
+            *((v, "duplicate_of") for v in r["version_ids"]),
+            *((c, "about_id") for c in r["companion_ids"]),
+        ]
+        for ref, back_field in links:
+            if ref is None:
+                continue
+            other = by_id.get(ref)
+            if other is None:
                 problems.append(f"{rid}: points at missing record {ref}")
-        if r["duplicate_of"] and rid not in by_id[r["duplicate_of"]]["version_ids"]:
-            problems.append(f"{rid}: duplicate link is one-way")
-        if r["about_id"] and rid not in by_id[r["about_id"]]["companion_ids"]:
-            problems.append(f"{rid}: companion link is one-way")
+                continue
+            back = other[back_field]
+            if rid != back and (not isinstance(back, list) or rid not in back):
+                problems.append(f"{rid}: link to {ref} is one-way")
 
     counted = sum(1 for r in records if r["counted"])
     if counted == 0:
@@ -55,6 +65,19 @@ def check(records: list[dict], themes: list[dict], raw_count: int) -> None:
 
     if problems:
         raise ValidationError(problems)
+
+
+def check_fetch(fetch_meta: dict) -> None:
+    """Refuse to publish from a fetch that did not return every member."""
+    missing = fetch_meta.get("missing_ids") or []
+    if missing or fetch_meta["returned"] < fetch_meta["requested"]:
+        raise ValidationError(
+            [
+                f"OpenAlex returned {fetch_meta['returned']} of {fetch_meta['requested']} members "
+                f"(missing: {', '.join(missing[:10]) or 'unknown'}); rerun, or pass --allow-missing "
+                "after checking they were deleted or merged upstream"
+            ]
+        )
 
 
 def check_shrink(previous_manifest: Optional[dict], counted: int) -> None:

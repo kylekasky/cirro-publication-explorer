@@ -7,9 +7,9 @@ import type { Manifest, PublicationRecord, Theme } from "./types";
 // Run against the real published files: the guarantee readers rely on is that
 // the overview's numbers match the lists behind them for *this* data.
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../public/data/${name}`, import.meta.url), "utf8"));
-const records = read("publications.json").records as PublicationRecord[];
-const themes = read("themes.json").themes as Theme[];
 const manifest = read("manifest.json") as Manifest;
+const records = read(manifest.files.publications.path).records as PublicationRecord[];
+const themes = read(manifest.files.themes.path).themes as Theme[];
 
 const scenarios: Filters[] = [
   EMPTY_FILTERS,

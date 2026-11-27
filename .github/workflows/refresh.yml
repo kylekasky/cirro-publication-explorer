@@ -1,0 +1,45 @@
+# Weekly metadata refresh for the hosted demo. This is the GitHub-only stand-in
+# for the EventBridge + Step Functions workflow in AWS-PLAN.md: same pipeline,
+# same validation gate. If fetching or validation fails, the job fails and
+# nothing is committed, so the published data stays as it was.
+name: Refresh data
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch and build (validated)
+        env:
+          OPENALEX_MAILTO: ${{ vars.OPENALEX_MAILTO }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+        run: python -m pipeline refresh
+      - name: Keep the four newest raw snapshots in the tree (older ones stay in git history)
+        run: ls -d data/raw/*/ | sort | head -n -4 | xargs -r git rm -rq
+      - name: Commit and deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "data-refresh[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/raw web/public/data
+          git commit -m "Refresh data: $(jq -r .snapshot.id web/public/data/manifest.json)"
+          git push
+          # Pushes made with the workflow token don't trigger other workflows; start the deploy explicitly.
+          gh workflow run pages.yml --ref main

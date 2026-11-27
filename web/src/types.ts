@@ -73,6 +73,12 @@ export interface Theme {
   count: number;
 }
 
+/** A data file named by its content hash, e.g. publications.1dc868ee36f0d527.json. */
+export interface DataFile {
+  path: string;
+  sha256: string;
+}
+
 export interface Manifest {
   schema_version: number;
   collection: {
@@ -99,7 +105,7 @@ export interface Manifest {
   };
   years: [number, number];
   flags: Partial<Record<FlagCode, { count: number; message: string }>>;
-  files: Record<string, string>;
+  files: { publications: DataFile; themes: DataFile };
 }
 
 export interface Dataset {

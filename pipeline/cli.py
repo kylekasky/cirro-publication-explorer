@@ -20,7 +20,7 @@ from typing import Optional
 
 from . import openalex
 from .normalize import FLAG_MESSAGES, normalize_snapshot
-from .validate import ValidationError, check, check_shrink
+from .validate import ValidationError, check, check_fetch, check_shrink
 
 ROOT = Path(__file__).resolve().parent.parent
 COLLECTION_FILE = ROOT / "collection" / "collection.json"
@@ -32,18 +32,33 @@ SCHEMA_VERSION = 1
 # --- Files ------------------------------------------------------------------
 
 
-def write_json(path: Path, value: object, compact: bool = False) -> str:
-    """Write atomically (temp file + rename) and return the content's SHA-256."""
+def to_json(value: object, compact: bool = False) -> bytes:
     if compact:
         text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     else:
         text = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
-    data = (text + "\n").encode("utf-8")
+    return (text + "\n").encode("utf-8")
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write via a temp file and rename, so a reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_bytes(data)
     os.replace(tmp, path)
-    return hashlib.sha256(data).hexdigest()
+
+
+def write_json(path: Path, value: object) -> None:
+    write_atomic(path, to_json(value))
+
+
+def write_addressed(out: Path, stem: str, value: object) -> dict:
+    """Write `<stem>.<hash>.json`: a new version gets a new name, never overwriting a cached one."""
+    data = to_json(value, compact=True)
+    digest = hashlib.sha256(data).hexdigest()
+    name = f"{stem}.{digest[:16]}.json"
+    write_atomic(out / name, data)
+    return {"path": name, "sha256": digest}
 
 
 def read_json(path: Path) -> Optional[dict]:
@@ -114,6 +129,8 @@ def cmd_build(args: argparse.Namespace) -> None:
     counted = [r for r in records if r["counted"]]
     try:
         check(records, themes, raw_count=len(works))
+        if not args.allow_missing:
+            check_fetch(fetch_meta)
         if not args.allow_shrink:
             check_shrink(read_json(out / "manifest.json"), len(counted))
     except ValidationError as err:
@@ -129,9 +146,9 @@ def cmd_build(args: argparse.Namespace) -> None:
             flag_counts[flag] = flag_counts.get(flag, 0) + 1
     years = sorted(r["year"] for r in counted)
 
-    hashes = {
-        "publications.json": write_json(out / "publications.json", {"schema_version": SCHEMA_VERSION, "records": records}, compact=True),
-        "themes.json": write_json(out / "themes.json", {"schema_version": SCHEMA_VERSION, "themes": themes}),
+    files = {
+        "publications": write_addressed(out, "publications", {"schema_version": SCHEMA_VERSION, "records": records}),
+        "themes": write_addressed(out, "themes", {"schema_version": SCHEMA_VERSION, "themes": themes}),
     }
     # The manifest goes last: it names the files above, so readers only ever
     # see a manifest whose data files are already in place.
@@ -153,9 +170,16 @@ def cmd_build(args: argparse.Namespace) -> None:
                 code: {"count": flag_counts[code], "message": FLAG_MESSAGES[code]}
                 for code in sorted(flag_counts)
             },
-            "files": hashes,
+            "files": files,
         },
     )
+    # Locally, older versions live on in git history, so only the current files
+    # are kept. In production the publish step keeps them for readers who still
+    # hold the previous manifest (see AWS-PLAN.md).
+    current = {f["path"] for f in files.values()}
+    for stale in [*out.glob("publications*.json"), *out.glob("themes*.json")]:
+        if stale.name not in current:
+            stale.unlink()
     print(f"built {len(counted)} publications ({len(records)} records) from {snapshot.name} into {out}")
 
 
@@ -170,6 +194,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         p.add_argument("--snapshot", help="raw snapshot directory name (default: newest)")
         p.add_argument("--out", help=f"output directory (default: {OUT_DIR.relative_to(ROOT)})")
         p.add_argument("--allow-shrink", action="store_true", help="accept a large drop in counted publications")
+        p.add_argument("--allow-missing", action="store_true", help="accept members OpenAlex no longer returns")
     args = parser.parse_args(argv)
 
     if args.command == "select":

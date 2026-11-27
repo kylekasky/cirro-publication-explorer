@@ -1,8 +1,9 @@
 # AWS production plan
 
 This plan describes how I would run the explorer in production on AWS. Nothing here has been deployed. The code in this
-repository already has the same seams: `python -m pipeline fetch`, `build`, and the validation step would each become
-one step of a managed workflow, and `web/public/data/` would become the `data/` prefix of the site bucket.
+repository already has the same seams. `python -m pipeline fetch`, `build` and the validation step would each become one
+step of a managed workflow, and `web/public/data/` would become the `data/` prefix of the site bucket. The hosted demo
+runs the same pipeline on a weekly GitHub Actions schedule (`.github/workflows/refresh.yml`) instead.
 
 ## Summary
 
@@ -55,14 +56,14 @@ flowchart TB
 | CDN | CloudFront with **Origin Access Control**, so the bucket policy allows only this distribution (`AWS:SourceArn`) | TLS, caching close to readers, and one place to set headers |
 | Domain/TLS | Route 53 and an ACM certificate (us-east-1) | Managed renewal |
 | Headers | A CloudFront response headers policy: HSTS, `Content-Security-Policy: default-src 'self'` (the site loads nothing from third parties), `X-Content-Type-Options`, `Referrer-Policy` | Static site hardening at no cost |
-| Compression | CloudFront Brotli/gzip | `publications.json` goes from 870 KB to about 250 KB |
+| Compression | CloudFront Brotli/gzip | The publications file goes from 870 KB to about 250 KB |
 
 **Caching** follows the way the files are named:
 
 | Path | Cache-Control | Reason |
 |---|---|---|
 | `assets/*` (Vite output, hashed names) | `public, max-age=31536000, immutable` | The name changes whenever the content changes |
-| `data/publications.json?v=<hash>`, `data/themes.json?v=<hash>` | Same, with the query string included in the CloudFront cache key | The manifest names the exact hash, and the browser also checks the hash after download |
+| `data/publications.<hash>.json`, `data/themes.<hash>.json` | `public, max-age=31536000, immutable` | Named by content hash, so a published name never points at different bytes. The browser also checks the hash after download |
 | `data/manifest.json`, `index.html` | `no-cache` (revalidate every time) | These are the two small files that point at everything else |
 
 ## Storage
@@ -71,8 +72,8 @@ flowchart TB
 |---|---|---|
 | Collection definition (`collection.json`) | Git | Every change is reviewed in a pull request and leaves history |
 | Raw snapshots (`raw/<snapshot>/works.jsonl.gz`, `fetch.json`) | S3 **raw** bucket: versioned, SSE-S3, not reachable from CloudFront | Standard for 90 days, then Glacier Instant Retrieval. Kept, so any published build can be rebuilt and audited |
-| Releases (`releases/<snapshot>/publications.json`, `themes.json`, `manifest.json`, `diff.json`) | S3 **site** bucket | The last 10 releases, for rollback. Older ones expire through a lifecycle rule |
-| Current data (`data/…`) | S3 **site** bucket | Copies of the current release's files. `data/manifest.json` decides which release is live |
+| Releases (`releases/<snapshot>/manifest.json`, `diff.json`) | S3 **site** bucket | One manifest per release, kept for rollback, plus the diff summary. The last 10 are kept; older ones expire through a lifecycle rule |
+| Live data (`data/manifest.json`, `data/publications.<hash>.json`, `data/themes.<hash>.json`) | S3 **site** bucket | Data files are only ever added, never overwritten. `data/manifest.json` decides which ones are live. A monthly job deletes data files that none of the last 10 release manifests mention |
 
 The raw data is kept separate from the site data on purpose. The fetch step only ever writes raw data, and only the
 publish step can change what readers see.
@@ -87,25 +88,40 @@ There are three kinds of change. Each one has its own path to production:
 | **Collection change**: add or remove works, change the topic-row count | Pull request to `collection/collection.json` | CI runs the pipeline tests. On merge, GitHub Actions starts the same Step Functions run |
 | **Site code change** | Merge to `main` | GitHub Actions runs tests, builds, uploads `assets/*` first and then `index.html` |
 
-The **refresh workflow** has three steps. It reuses this repo's code unchanged: the pipeline uses only the Python
-standard library, so each Lambda is a plain zip with no layers.
+The **refresh workflow** has three steps:
+
+- **Reused unchanged:** the transforms and checks (`pipeline/normalize.py`, `pipeline/validate.py`). They use only the
+  Python standard library, so each Lambda is a plain zip with no layers.
+- **Replaced:** only `pipeline/cli.py`'s local file reads and writes. Each Lambda handler reads its inputs from S3 or the
+  execution input, and writes its outputs to S3 through `/tmp`.
+- **Where the collection comes from:** the CI job that starts a run passes `collection.json` from `main` as the
+  execution input, and the scheduled run reads the copy saved with the last release.
 
 1. **Fetch** (Lambda, about 5 s): re-download the collection's members from OpenAlex using the API key in Secrets
    Manager. Write `raw/<snapshot>/works.jsonl.gz` and `fetch.json`, which records requested versus returned IDs.
-2. **Build and validate** (Lambda, about 2 s): normalize, link and run every check in `pipeline/validate.py`, including
-   the 10% shrink guard against the *currently published* manifest. Write the files under `releases/<snapshot>/`, along
-   with `diff.json` (records added, removed or changed, and changes in flag counts) for the notification.
-3. **Publish** (Lambda): copy the data files into `data/`; their content-addressed URLs cannot collide with what readers
-   have cached. Then write `data/manifest.json` last. Then invalidate only `/data/manifest.json` and `/index.html` in
-   CloudFront. Finally, record a `LastSuccessfulPublish` CloudWatch metric and send the diff summary to SNS.
+2. **Build and validate** (Lambda, about 2 s): normalize, link and run every check in `pipeline/validate.py`:
+   - every member was returned;
+   - the counts and links are consistent;
+   - the 10% shrink guard, compared against the *currently published* manifest.
 
-Because the manifest is written last and the data URLs carry the hash, a reader sees either the old release or the new
-one, never a mix. If a reader does get a mismatched pair (for example, a cache holding a bad copy), the browser detects
-it, refetches past the cache once, and if the hashes still don't match it shows "data is being updated; try again"
-instead of wrong numbers.
+   Then write the content-addressed data files to `data/`. They are new names, so they are invisible to readers until a
+   manifest points at them. Write the release manifest to `releases/<snapshot>/manifest.json`, along with `diff.json`
+   (records added, removed or changed, and changes in flag counts) for the notification.
+3. **Publish** (Lambda): copy the release manifest to `data/manifest.json`. That single write is the switch. Then
+   invalidate only `/data/manifest.json` and `/index.html` in CloudFront, record a `LastSuccessfulPublish` CloudWatch
+   metric, and send the diff summary to SNS.
 
-**Rollback** means copying a previous `releases/<snapshot>/` back into `data/`, manifest last, then invalidating. It is a
-single Step Functions execution started with an input of `{"rollback_to": "<snapshot>"}`. Rolling back changes no code.
+Readers see either the old release or the new one, never a mix:
+- The data files are never overwritten. A reader still holding the previous manifest keeps getting the previous files,
+  from cache or from S3.
+- The new files exist before any manifest names them.
+- If a file arrives damaged (for example, a truncated response in the browser cache), the browser's hash check catches
+  it. The browser refetches the file past its cache once, and if the hash still doesn't match it shows a retry message
+  instead of wrong numbers.
+
+**Rollback** means copying a previous `releases/<snapshot>/manifest.json` to `data/manifest.json` and invalidating it.
+The files it names are still in `data/`. Rollback is a single Step Functions execution started with an input of
+`{"rollback_to": "<snapshot>"}`, and it changes no code.
 
 **Schema changes** use expand-then-contract. First deploy a site that reads both the old and new `schema_version`, then
 publish data in the new version, then remove the old reader. The site refuses data in a version it doesn't know and
@@ -138,14 +154,18 @@ Each role gets only the actions and resources its step needs:
 |---|---|---|
 | CloudFront (OAC) | `s3:GetObject` on the site bucket, enforced by a bucket policy condition on the distribution ARN | Anything on the raw bucket |
 | Fetch Lambda role | `secretsmanager:GetSecretValue` on the one OpenAlex secret; `s3:PutObject` on `raw-bucket/raw/*` | Reading or writing the site bucket |
-| Build Lambda role | `s3:GetObject` on `raw-bucket/raw/*` and `site-bucket/data/manifest.json`; `s3:PutObject` on `site-bucket/releases/*` | Writing `data/*`, which is what readers see |
-| Publish Lambda role | `s3:GetObject` on `site-bucket/releases/*`; `s3:PutObject` on `site-bucket/data/*`; `cloudfront:CreateInvalidation` on the one distribution; `sns:Publish` on the one topic | Deleting objects |
+| Build Lambda role | `s3:GetObject` on `raw-bucket/raw/*` and `site-bucket/data/manifest.json`; `s3:ListBucket` on the site bucket limited to the `data/` prefix, so a missing manifest on the first run reads as 404 rather than 403; `s3:PutObject` on `site-bucket/data/publications.*.json`, `site-bucket/data/themes.*.json` and `site-bucket/releases/*` | Writing `data/manifest.json`, the one object that changes what readers see |
+| Publish Lambda role | `s3:GetObject` on `site-bucket/releases/*`; `s3:PutObject` on `site-bucket/data/manifest.json` only; `cloudfront:CreateInvalidation` on the one distribution; `sns:Publish` on the one topic; `cloudwatch:PutMetricData`, limited by a `cloudwatch:namespace` condition to the app's namespace | Writing data files, or deleting anything |
+| Every Lambda role | `logs:CreateLogStream` and `logs:PutLogEvents` on its own log group (created by infrastructure as code, not at runtime) | |
 | Step Functions role | `lambda:InvokeFunction` on the three functions | Anything else |
+| EventBridge Scheduler role | `states:StartExecution` on the one state machine | Anything else |
 | GitHub Actions | An OIDC role trusted only for `repo:<owner>/publication-explorer:ref:refs/heads/main`, with `s3:PutObject` on `site-bucket/assets/*` and `index.html`, and `states:StartExecution` on the one state machine. No long-lived AWS keys exist anywhere | Writing `data/*` directly, since data only changes through the validated workflow |
 | People | Read-only console access by default. Writes go through a break-glass role whose use is logged | |
 
 Additional guards:
 - Both buckets are versioned, so even an authorized overwrite can be undone.
+- The site bucket policy requires conditional writes (`If-None-Match: *`) for `data/publications.*` and `data/themes.*`.
+  A content-addressed name can then never be overwritten, even by a buggy job.
 - The raw bucket denies `s3:DeleteObject` to everyone except its lifecycle rule.
 - CloudTrail S3 data events record every write to `data/`.
 
@@ -157,12 +177,12 @@ validated.
 | Failure | Detection | Effect on readers | Response |
 |---|---|---|---|
 | OpenAlex slow, down or rate-limiting (429/5xx) | The client retries with exponential backoff (implemented in `pipeline/openalex.py`). Step Functions retries the step 3 times, then fails | None. The last good data stays live | Alarm on a failed execution. The next scheduled run usually succeeds |
-| OpenAlex returns a partial or odd response | `fetch.json` records the missing IDs. Validation checks that raw and record counts match and applies the 10% shrink guard | None. Publishing stops | Alarm. A person reviews the diff and reruns with `allow_shrink` if the drop is real |
+| OpenAlex returns a partial or odd response | `fetch.json` records the missing IDs. Validation refuses any fetch that didn't return every member, and applies the 10% shrink guard | None. Publishing stops | Alarm. A person checks the missing IDs, then reruns with `allow_missing` (deleted or merged upstream) or `allow_shrink` (a real drop) |
 | Bad data passes validation but is wrong | The `diff.json` summary in the notification; reports from readers | Wrong data is live | Roll back to the previous release with one execution. Then add a validation check that would have caught it |
-| A publish step dies partway through | Step Functions marks the execution failed | None. The manifest is written last, so the old release stays live | Rerun. Publishing the same release twice is safe |
-| Browser gets files that don't match the manifest | SHA-256 check in the browser (`web/src/data.ts`) | It refetches past the cache once. If that fails, it shows a clear message with a retry button instead of wrong counts | Usually resolves on its own once caches turn over |
+| A run dies partway through | Step Functions marks the execution failed | None. New data files are unreferenced until the manifest copy, and that copy is a single write | Rerun. Every step is safe to repeat |
+| Browser gets a damaged file | SHA-256 check in the browser (`web/src/data.ts`) | It refetches past the cache once. If that fails, it shows a clear message with a retry button instead of wrong counts | Retry. A persistent mismatch means a bad object in S3, so restore the previous version |
 | Refresh silently stops running | CloudWatch alarm: no `LastSuccessfulPublish` in 8 days | The site shows a "data is N days old" banner after 14 days | Investigate the scheduler or the state machine |
-| A record disappears upstream | Listed in `missing_ids` and on the About page | Its page says "Record not found in the data fetched …" | Remove it from the collection with a pull request, or wait for OpenAlex to fix it |
+| A record disappears upstream | Listed in `missing_ids`; the build stops until a person confirms it | None until confirmed. Afterwards, its page says "Record not found in the data fetched …" | Remove it from the collection with a pull request, or rerun with `allow_missing` |
 | S3 or CloudFront regional problem | AWS Health and CloudFront 5xx alarms | Possible outage | Optional: replicate the site bucket to a second region and use a CloudFront origin group for failover. Worth it only if the site becomes critical |
 
 ## Observability

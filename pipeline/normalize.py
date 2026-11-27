@@ -92,11 +92,16 @@ def clean_text(value: Optional[str]) -> Optional[str]:
     return text or None
 
 
+SESSION_CODE = re.compile(r"^[A-Z]{2,}[-_]?\d+\s*[-–:]\s*")
+
+
 def title_key(title: Optional[str]) -> str:
     """Comparison key for matching the same title written differently."""
     if not title:
         return ""
-    text = clean_text(title) or ""
+    # Conference systems prefix abstract titles with a session code, e.g.
+    # "ISID1589 - Single-cell RNA sequencing ..." for a paper also in a journal.
+    text = SESSION_CODE.sub("", clean_text(title) or "")
     text = text.lower().replace("‐", "-").replace("‑", "-")
     text = re.sub(r"[‘’“”\"'`]", "", text)
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
@@ -239,10 +244,15 @@ def companion_subject(title: Optional[str]) -> Optional[str]:
     return None
 
 
+# Which version of a work to keep when several are merged: the journal
+# version over a conference posting, and anything over a preprint.
+VERSION_PREFERENCE = {"article": 3, "review": 3, "letter": 3, "conference-paper": 2, "conference-abstract": 2, "book-chapter": 2, "preprint": 0}
+
+
 def _version_rank(record: dict) -> tuple:
-    """Prefer the peer-reviewed version with a DOI and the most citations."""
     return (
-        record["type"] != "preprint",
+        VERSION_PREFERENCE.get(record["type"], 1),
+        record["venue"] is not None,
         record["doi"] is not None,
         record["abstract"] is not None,
         record["cited_by_count"],
@@ -251,30 +261,43 @@ def _version_rank(record: dict) -> tuple:
 
 
 def merge_duplicates(records: list[dict]) -> None:
-    """Collapse records describing the same work (same DOI, or same title within two years).
+    """Collapse records describing the same work.
 
-    The best version stays counted; the others point at it with duplicate_of.
+    Two records are the same work when they share a DOI, or share a title and
+    were published within two years of each other. Sameness is transitive (a
+    preprint matched by title to an article that is matched by DOI to a third
+    record joins all three), so matches are grouped with union-find. The best
+    version of each group stays counted; the others point at it.
     """
     publications = [r for r in records if r["kind"] == "publication" and r["title"]]
+    parent = {r["id"]: r["id"] for r in publications}
+
+    def root(record_id: str) -> str:
+        while parent[record_id] != record_id:
+            parent[record_id] = parent[parent[record_id]]
+            record_id = parent[record_id]
+        return record_id
+
+    buckets: dict[tuple, list[dict]] = defaultdict(list)
+    for record in publications:
+        buckets[("title", title_key(record["title"]))].append(record)
+        if record["doi"]:
+            buckets[("doi", record["doi"])].append(record)
+    for (key_kind, _), members in buckets.items():
+        for i, a in enumerate(members):
+            for b in members[i + 1 :]:
+                years_apart = abs((a["year"] or 0) - (b["year"] or 0)) if a["year"] and b["year"] else 0
+                if key_kind == "doi" or years_apart <= 2:
+                    parent[root(a["id"])] = root(b["id"])
+
     groups: dict[str, list[dict]] = defaultdict(list)
     for record in publications:
-        groups[title_key(record["title"])].append(record)
-    by_doi: dict[str, list[dict]] = defaultdict(list)
-    for record in publications:
-        if record["doi"]:
-            by_doi[record["doi"]].append(record)
-
-    seen: set[str] = set()
-    for group in list(groups.values()) + list(by_doi.values()):
-        members = [r for r in group if r["id"] not in seen]
+        groups[root(record["id"])].append(record)
+    for members in groups.values():
         if len(members) < 2:
-            continue
-        years = [r["year"] for r in members if r["year"]]
-        if years and max(years) - min(years) > 2:
             continue
         keep = max(members, key=_version_rank)
         for record in members:
-            seen.add(record["id"])
             if record is keep:
                 continue
             record["duplicate_of"] = keep["id"]
@@ -285,13 +308,21 @@ def merge_duplicates(records: list[dict]) -> None:
 
 
 def link_companions(records: list[dict]) -> None:
-    """Attach each companion record to the publication it is about, if present."""
-    by_title = {
-        title_key(r["title"]): r
-        for r in records
-        if r["kind"] == "publication" and r["duplicate_of"] is None and r["title"]
-    }
-    by_doi = {r["doi"]: r for r in records if r["kind"] == "publication" and r["doi"]}
+    """Attach each companion record to the publication it is about, if present.
+
+    A title that matches more than one counted publication is ambiguous, so the
+    companion is left unlinked rather than attached to a guess.
+    """
+    by_id = {r["id"]: r for r in records}
+    by_title: dict[str, list[dict]] = defaultdict(list)
+    by_doi: dict[str, dict] = {}
+    for r in records:
+        if r["kind"] != "publication":
+            continue
+        if r["duplicate_of"] is None and r["title"]:
+            by_title[title_key(r["title"])].append(r)
+        if r["doi"]:
+            by_doi[r["doi"]] = r
 
     for record in records:
         if record["kind"] != "companion":
@@ -302,9 +333,10 @@ def link_companions(records: list[dict]) -> None:
         if match:
             target = by_doi.get(match.group("base").lower())
         if target is None and record["about_title"]:
-            target = by_title.get(title_key(record["about_title"]))
+            candidates = by_title.get(title_key(record["about_title"]), [])
+            target = candidates[0] if len(candidates) == 1 else None
         if target is not None and target["duplicate_of"]:
-            target = next(r for r in records if r["id"] == target["duplicate_of"])
+            target = by_id[target["duplicate_of"]]
         if target is None:
             record["flags"].append("unlinked_companion")
             continue

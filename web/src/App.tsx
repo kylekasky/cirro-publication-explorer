@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DataLoadError, loadDataset } from "./data";
 import { buildGrid, EMPTY_FILTERS, filterRecords, selectRecords, sortRecords, TYPE_GROUP_KEYS, TYPE_GROUPS, typeGroupOf, type Filters, type TypeGroup } from "./model";
 import { toHash, useRoute } from "./route";
-import type { Dataset, FlagCode } from "./types";
+import type { Dataset, FlagCode, PublicationRecord } from "./types";
 import { daysSince, FLAG_LABELS, formatTimestamp, plural } from "./format";
 import { Heatmap } from "./components/Heatmap";
 import { FilterBar } from "./components/FilterBar";
@@ -12,6 +12,13 @@ import { AboutData } from "./components/AboutData";
 
 // Past this age the page warns that the numbers may be out of date.
 const STALE_AFTER_DAYS = 14;
+const PAGE_SIZE = 25;
+
+function countFlags(records: PublicationRecord[]): Partial<Record<FlagCode, number>> {
+  const counts: Partial<Record<FlagCode, number>> = {};
+  for (const r of records) for (const f of r.flags) counts[f] = (counts[f] ?? 0) + 1;
+  return counts;
+}
 
 type LoadState = { status: "loading" } | { status: "error"; error: DataLoadError } | { status: "ready"; dataset: Dataset };
 
@@ -70,8 +77,17 @@ export default function App() {
 
 function Explorer({ dataset }: { dataset: Dataset }) {
   const [route, navigate] = useRoute();
-  const { filters } = route;
   const { manifest, themes } = dataset;
+
+  // Links outlive releases. A topic that has since been folded into "Other
+  // topics" maps to that row, and unknown values are dropped, rather than
+  // showing an empty list under a misleading label.
+  const filters = useMemo(() => {
+    const raw = route.filters;
+    const theme = raw.theme === null ? null : (themes.find((t) => t.id === raw.theme || t.topic_ids.includes(raw.theme!))?.id ?? null);
+    const flag = raw.flag !== null && raw.flag in FLAG_LABELS ? raw.flag : null;
+    return theme === raw.theme && flag === raw.flag ? raw : { ...raw, theme, flag };
+  }, [route.filters, themes]);
 
   const setFilters = useCallback(
     (next: Partial<Filters>, options?: { replace?: boolean }) => navigate({ view: "overview", filters: { ...filters, ...next } }, options),
@@ -88,16 +104,17 @@ function Explorer({ dataset }: { dataset: Dataset }) {
 
   // Option counts reflect the other active filters, so each number is what you get by choosing it.
   const typeCounts = useMemo(() => {
-    const base = filterRecords(dataset.records, { ...filters, types: [] });
     const counts = Object.fromEntries(TYPE_GROUP_KEYS.map((k) => [k, 0])) as Record<TypeGroup, number>;
-    for (const r of base) counts[typeGroupOf(r.type)] += 1;
+    for (const r of filterRecords(dataset.records, { ...filters, types: [] })) counts[typeGroupOf(r.type)] += 1;
     return counts;
   }, [dataset, filters]);
-  const flagCounts = useMemo(() => {
-    const counts: Partial<Record<FlagCode, number>> = {};
-    for (const r of counted) for (const f of r.flags) counts[f] = (counts[f] ?? 0) + 1;
-    return counts;
-  }, [counted]);
+  const flagCounts = useMemo(() => countFlags(filterRecords(dataset.records, { ...filters, flag: null })), [dataset, filters]);
+  const allFlagCounts = useMemo(() => countFlags(counted), [counted]);
+
+  // How far the list is expanded survives a visit to a record page, so "back" returns to the same place.
+  const listKey = JSON.stringify([filters.query, filters.types, filters.flag, filters.theme, filters.year]);
+  const [expanded, setExpanded] = useState({ key: listKey, shown: PAGE_SIZE });
+  const shown = expanded.key === listKey ? expanded.shown : PAGE_SIZE;
 
   const themeLabel = themes.find((t) => t.id === filters.theme)?.label;
   const scope = [
@@ -110,12 +127,28 @@ function Explorer({ dataset }: { dataset: Dataset }) {
     .filter(Boolean)
     .join(" · ");
 
-  // Move focus to the new heading when switching views, as a page load would.
+  // Focus follows navigation, as it would on a page load: a new view focuses
+  // its heading, and returning to the overview puts focus (and the screen)
+  // back on the record you came from.
   const viewKey = route.view === "paper" ? `paper/${route.id}` : route.view;
+  const lastOpened = useRef<string | null>(null);
+  // The browser's own restoration would fight the positioning below.
   useEffect(() => {
-    if (viewKey === "overview") return;
-    window.scrollTo(0, 0);
-    document.querySelector<HTMLElement>("main h1")?.focus();
+    window.history.scrollRestoration = "manual";
+  }, []);
+  useEffect(() => {
+    if (viewKey !== "overview") {
+      if (route.view === "paper") lastOpened.current = route.id;
+      window.scrollTo(0, 0);
+      document.querySelector<HTMLElement>("main h1")?.focus();
+      return;
+    }
+    const link = lastOpened.current && document.querySelector<HTMLElement>(`.result-title[href*="/paper/${lastOpened.current}"]`);
+    if (link) {
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per view change by design
   }, [viewKey]);
 
   const age = daysSince(manifest.snapshot.fetched_at);
@@ -153,7 +186,7 @@ function Explorer({ dataset }: { dataset: Dataset }) {
         {route.view === "paper" ? (
           <PaperDetail key={route.id} id={route.id} dataset={dataset} filters={filters} />
         ) : route.view === "about" ? (
-          <AboutData dataset={dataset} filters={filters} flagCounts={flagCounts} />
+          <AboutData dataset={dataset} filters={filters} flagCounts={allFlagCounts} />
         ) : (
           <>
             <h1 className="visually-hidden">{manifest.collection.title}</h1>
@@ -185,6 +218,8 @@ function Explorer({ dataset }: { dataset: Dataset }) {
               </section>
               <ResultList
                 records={selected}
+                shown={shown}
+                onShowMore={() => setExpanded({ key: listKey, shown: shown + PAGE_SIZE })}
                 scope={scope}
                 filters={filters}
                 onSort={(sort) => setFilters({ sort }, { replace: true })}

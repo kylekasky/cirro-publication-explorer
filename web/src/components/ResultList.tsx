@@ -1,24 +1,19 @@
-import { useEffect, useState } from "react";
 import { toHash } from "../route";
 import type { Filters, SortKey } from "../model";
 import type { PublicationRecord } from "../types";
 import { authorLine, FLAG_LABELS, formatPublished, LIST_FLAGS, plural } from "../format";
 
-const PAGE_SIZE = 25;
-
 interface Props {
   records: PublicationRecord[];
+  shown: number;
+  onShowMore: () => void;
   scope: string;
   filters: Filters;
   onSort: (sort: SortKey) => void;
   onClear: () => void;
 }
 
-export function ResultList({ records, scope, filters, onSort, onClear }: Props) {
-  const [shown, setShown] = useState(PAGE_SIZE);
-  // A new selection starts again from the top of the list.
-  useEffect(() => setShown(PAGE_SIZE), [records]);
-
+export function ResultList({ records, shown, onShowMore, scope, filters, onSort, onClear }: Props) {
   return (
     <section className="results" aria-labelledby="results-heading">
       <div className="results-header">
@@ -72,8 +67,8 @@ export function ResultList({ records, scope, filters, onSort, onClear }: Props) 
             ))}
           </ol>
           {shown < records.length && (
-            <button type="button" className="button show-more" onClick={() => setShown((n) => n + PAGE_SIZE)}>
-              Show {Math.min(PAGE_SIZE, records.length - shown)} more of {records.length - shown} remaining
+            <button type="button" className="button show-more" onClick={onShowMore}>
+              Show more ({records.length - shown} remaining)
             </button>
           )}
         </>

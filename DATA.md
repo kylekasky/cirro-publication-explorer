@@ -11,7 +11,7 @@ flowchart LR
   O[(OpenAlex API)] --> F
   F --> R[data/raw/&lt;snapshot&gt;/<br/>works.jsonl.gz + fetch.json]
   R --> B[build: normalize, link, validate]
-  B -->|all checks pass| P[web/public/data/<br/>publications.json, themes.json, manifest.json]
+  B -->|all checks pass| P[web/public/data/<br/>publications.HASH.json, themes.HASH.json, manifest.json]
   B -->|any check fails| X[stop; published files untouched]
   P --> UI[static site]
 ```
@@ -22,7 +22,7 @@ The files are kept in three layers. Each layer has one job:
 |---|---|---|---|---|
 | Definition | `collection/collection.json` | JSON | a person, through a pull request | Which works are in the collection, and how they were chosen |
 | Raw | `data/raw/<snapshot>/works.jsonl.gz`, `fetch.json` | gzipped JSON Lines | `python -m pipeline fetch` | The source's records exactly as received. Never edited, so any build can be reproduced and audited |
-| Served | `web/public/data/*.json` | JSON | `python -m pipeline build` | What the site reads |
+| Served | `web/public/data/manifest.json`, `publications.<hash>.json`, `themes.<hash>.json` | JSON | `python -m pipeline build` | What the site reads |
 
 ## Why these formats
 
@@ -34,7 +34,7 @@ The files are kept in three layers. Each layer has one job:
 - **The raw snapshots are gzipped JSON Lines.** There is one source record per line, unchanged. The pipeline can read
   them one record at a time, they compress well (1.3 MB for 300 full OpenAlex records), and every line is exactly what
   the API returned.
-- **The heatmap totals are not stored in a file.** The site computes them from `publications.json` at load time. A stored
+- **The heatmap totals are not stored in a file.** The site computes them from the publications file at load time. A stored
   copy of the totals is a second place where the numbers could disagree with the records. Computing 300 records takes
   under a millisecond. Because the heatmap and the list are built from the same array, a count and the list it opens
   cannot drift apart. A test checks this against the real data (`web/src/model.test.ts`).
@@ -51,17 +51,18 @@ This is the entry point and the only file the site always revalidates. It contai
 - `counts`: records received, publications counted, companion records, and merged duplicates.
 - `flags`: for each data-quality issue, how many records have it and a plain-language explanation. The site shows
   these messages, so each explanation is written once, in the pipeline.
-- `files`: the SHA-256 of each data file. The site requests `publications.json?v=<hash>`, which lets caches keep that
-  URL forever, and it rejects a file whose hash does not match. A reader therefore never sees a manifest from one build
-  paired with records from another.
+- `files`: the name and SHA-256 of each data file. The data files are named by their content hash
+  (`publications.1dc868ee36f0d527.json`), so a new release never overwrites a file that a reader or a cache already
+  holds. Caches can keep them forever, and the browser rejects any file whose hash doesn't match. A reader therefore
+  never sees a manifest from one build paired with records from another.
 
-### `themes.json`
+### `themes.<hash>.json`
 
 These are the rows of the heatmap. The `max_themes` most common OpenAlex topics each get a row. The rest go into one
 `other` row, which lists its member `topic_ids`. A `unclassified` row appears only when some counted record has no topic.
 Each theme carries its `count`, and the build checks that these counts add up to the number of counted publications.
 
-### `publications.json`
+### `publications.<hash>.json`
 
 This file is `{schema_version, records: [...]}`. It holds one record per raw work. Nothing is dropped: records that are
 not counted are kept and explained.
@@ -95,15 +96,16 @@ All of the cases below come from this sample. None were invented.
 | What happens in the source | How common here | What the pipeline does |
 |---|---|---|
 | Peer reviews, decision letters, "Faculty Opinions" recommendations, corrections, journal covers and editorial comments are listed as works, usually with the reviewed paper's title inside their own | 28 of 300 | They are marked `companion` and not counted. The pipeline pulls the subject's title out of the companion's title (for example `Decision letter for "X"` or `Correction: X`), and also matches DOIs that extend the subject's DOI (`10.1002/eji.x/v1/decision1`). Each companion is then linked to its subject when the subject is in the collection (2 are) and flagged `unlinked_companion` when it isn't |
-| The same work appears more than once (a preprint and its journal version, or two DOIs) | 0 in this sample | Records with the same normalized title, or the same DOI, published within two years of each other are merged. The kept version is chosen in this order: peer-reviewed, has a DOI, has an abstract, most cited. The others get `duplicate_of`. Covered by tests even though this sample has none |
-| No abstract | 61 | `missing_abstract`. The record page says so instead of showing a blank |
+| The same work appears more than once: a preprint and its journal version, or a conference posting and its journal abstract | 1 pair in this sample: `ISID1589 - Single-cell RNA sequencing analysis of human psoriatic skin…`, posted by the conference with its session code, and the same abstract in the *Journal of Investigative Dermatology* | Two records are the same work if they share a DOI, or if their titles match (ignoring case, punctuation and a leading session code such as `ISID1589 -`) and they were published within two years of each other. Matches are grouped with union-find, so a chain such as preprint → article → second DOI collapses into one record. The kept version is chosen in this order: journal over conference over preprint, has a venue, has a DOI, has an abstract, most cited. The others get `duplicate_of` |
+| No abstract | 60 counted | `missing_abstract`. The record page says so instead of showing a blank |
 | No DOI | 15 | `missing_doi`. The record is still linked to OpenAlex |
-| The topic classifier wasn't confident (score < 0.5) | 22 | `low_topic_confidence`. The record is still placed by its topic, and its page shows the score |
+| The topic classifier wasn't confident (score < 0.5) | 22 counted | `low_topic_confidence`. The record is still placed by its topic, and its page shows the score |
 | The date is January 1 | 14 | `date_may_be_year_only`. The site shows only the year |
 | Not in English, or no venue | 4, 3 | Flagged and shown on the record page |
 | Retracted | 0 | `retracted`. A red badge on the result and a warning on the record page |
-| A member is no longer returned by OpenAlex (deleted, or merged into another ID) | 0 | Listed in `manifest.snapshot.missing_ids` and on the About page |
-| A long tail of topics, each with only a few records | 31 topics, 88 publications | Everything outside the 8 most common topics goes into "Other topics". The heatmap shades that row gray so it doesn't set the color scale for the named topics |
+| A member is no longer returned by OpenAlex (deleted, or merged into another ID) | 0 | Recorded in `manifest.snapshot.missing_ids`. The build refuses to publish until a person confirms the removal (`--allow-missing`) |
+| A companion's subject title matches more than one publication | 0 | It is left unlinked rather than attached to a guess |
+| A long tail of topics, each with only a few records | 29 topics, 68 publications | Everything outside the 10 most common topics goes into "Other topics". The heatmap shades that row gray so it doesn't set the color scale for the named topics. Old links to a topic that has since been folded into that row open the "Other topics" row |
 
 ## Checks before publishing
 
@@ -111,9 +113,11 @@ All of the cases below come from this sample. None were invented.
 as they are.
 
 - Every raw work becomes exactly one record, and record IDs are unique.
-- Every link (`duplicate_of`, `version_ids`, `about_id`, `companion_ids`) points at a record that exists, and the
-  reverse link is stored too.
+- Every link (`duplicate_of`, `version_ids`, `about_id`, `companion_ids`) points at a record that exists, and the record
+  at the other end links back.
 - Only publications that are not merged are counted, every counted record has a year and a defined theme, and the theme
   counts add up to the total counted.
+- The fetch returned every member of the collection. A missing member could be a deletion upstream or a dropped
+  response, so a person has to confirm it with `--allow-missing`.
 - A refresh cannot lose more than 10% of the counted publications compared with what is currently published, unless
-  someone runs it with `--allow-shrink`. A sudden large drop is more likely a partial upstream response than real change.
+  someone runs it with `--allow-shrink`. A sudden large drop is more likely a bad upstream response than real change.

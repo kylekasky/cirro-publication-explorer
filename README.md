@@ -70,36 +70,44 @@ npm run build      # static files in web/dist
 - **Real data with its real mess, rather than a cleaned or synthetic set.**
   - 28 of the 300 records aren't publications at all. They are peer reviews, decision letters, corrections and journal
     covers, and they would inflate whichever topic their paper belongs to.
-  - 61 have no abstract, 15 have no DOI, and 22 have a low-confidence topic.
+  - One work appears twice: a conference posting titled `ISID1589 - …` and the same abstract in a journal. The pipeline
+    merges them and counts the journal version once.
+  - Of the 271 publications counted, 60 have no abstract, 15 have no DOI, and 22 have a low-confidence topic.
   - The pipeline keeps every raw record, decides which ones count, and explains each decision in the data itself. See
     [DATA.md](DATA.md).
 - **The collection's membership is fixed, and its metadata is refreshed.** The sample was drawn once with a seed. A
   refresh re-fetches those same works, so citation counts, topics and retractions stay current without the set of works
-  changing underneath the reader. Adding or removing works is a reviewed edit to `collection/collection.json`.
-- **Topics come from OpenAlex, not from me.** Each record goes into the row for its OpenAlex primary topic. The 8 most
+  changing underneath the reader. Adding or removing works is a reviewed edit to `collection/collection.json`. The demo
+  refreshes weekly through GitHub Actions (`.github/workflows/refresh.yml`), behind the same validation gate as the AWS
+  design.
+- **Topics come from OpenAlex, not from me.** Each record goes into the row for its OpenAlex primary topic. The 10 most
   common topics get their own row, and the rest go into "Other topics". I didn't write a topic classifier, because it
   would have been less accountable than the source's. Instead the site shows the classifier's confidence, flags the
   uncertain cases, and shades "Other topics" gray so a mixed row doesn't set the color scale.
 - **The heatmap's numbers are computed, not stored.** There is no file of precomputed totals that could disagree with
   the records. Both views are derived from one array.
-- **Publishing is all-or-nothing, and the browser checks it.** The build is deterministic, so the same snapshot always
-  produces identical bytes, and CI checks that the committed data matches the code. The manifest names each data file's
-  SHA-256, and the browser rejects files that don't match it. A build that fails validation, or that suddenly loses more
-  than 10% of the counted publications, never replaces the published data.
+- **Publishing is all-or-nothing, and the browser checks it.**
+  - The build is deterministic, so the same snapshot always produces identical bytes, and CI checks that the committed
+    data matches the code.
+  - Data files are named by their SHA-256, so a new release never overwrites a file a reader or cache already holds.
+    The browser also rejects a file whose hash doesn't match the manifest.
+  - A build never replaces the published data if it fails validation, is missing collection members, or suddenly loses
+    more than 10% of the counted publications.
 - **No runtime backend.** The data is public, read-only and about 250 KB gzipped, so a static site on a CDN is the
   simplest and most robust option. The backend's job is keeping the data correct over time. See
   [AWS-PLAN.md](AWS-PLAN.md).
 - **Accessibility.**
   - The heatmap is a real table with row and column headers, and every count is printed rather than shown only as color.
   - Every interactive element is a native button or link.
-  - Focus moves to the heading when the view changes.
+  - Focus moves to the heading when the view changes. Coming back to the overview returns focus, and the screen, to the
+    record you opened.
   - Result counts are announced in a live region.
-  - axe-core reports no WCAG 2.2 AA violations on any view.
+  - Every heatmap count's text color is chosen by computed contrast, and a unit test holds every count to 4.5:1.
+  - axe-core (WCAG 2.2 AA rules) reported no violations on any view when run in Chromium during development. This check
+    isn't part of CI.
 
 ## Limitations and next steps
 
-- This sample contains no duplicate versions of the same work. Duplicate merging is covered by tests, but the live data
-  doesn't exercise it.
 - Author names are not reconciled across records. In a random sample of 300, few authors appear more than once. In a
   curated collection, I would group authors by their OpenAlex author ID and add an author page.
 - Keyboard users reach heatmap cells with Tab. A roving tabindex with arrow keys would make moving around the grid

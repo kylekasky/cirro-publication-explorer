@@ -7,7 +7,7 @@ from unittest import mock
 
 from pipeline import cli
 from pipeline.normalize import companion_subject, normalize_snapshot, rebuild_abstract
-from pipeline.validate import ValidationError, check, check_shrink
+from pipeline.validate import ValidationError, check, check_fetch, check_shrink
 
 LONG_ABSTRACT = "Single cell sequencing of tumour infiltrating T cells reveals exhausted and memory states across patients and timepoints."
 
@@ -100,6 +100,33 @@ class RelationshipTests(unittest.TestCase):
         r = by_id(records)
         self.assertEqual(r["W3"]["about_id"], "W2")
 
+    def test_merging_is_transitive_across_title_and_doi_matches(self):
+        records, themes = normalize_snapshot([
+            work("W1", "Clonal ignorance of T cells", type="preprint", year=2020),
+            work("W2", "Clonal ignorance of T cells", year=2021, doi="10.1/pub"),
+            work("W3", "Clonal ignorance of T-cells revisited (corrected title)", year=2021, doi="10.1/pub"),
+        ])
+        self.assertEqual(sum(r["counted"] for r in records), 1)
+        self.assertEqual(sum(t["count"] for t in themes), 1)
+
+    def test_conference_session_code_does_not_hide_the_journal_version(self):
+        records, _ = normalize_snapshot([
+            work("W1", "ISID1589 - Single-cell RNA sequencing of psoriatic skin", type="other", doi="10.2/conf"),
+            work("W2", "Single-cell RNA sequencing of psoriatic skin", doi="10.1/jid"),
+        ])
+        r = by_id(records)
+        self.assertEqual(r["W1"]["duplicate_of"], "W2")
+
+    def test_companion_with_an_ambiguous_title_stays_unlinked(self):
+        records, _ = normalize_snapshot([
+            work("W1", "Annual immunology review", year=2018),
+            work("W2", "Annual immunology review", year=2024),
+            work("W3", "Correction: Annual immunology review", type="erratum"),
+        ])
+        r = by_id(records)
+        self.assertIsNone(r["W3"]["about_id"])
+        self.assertEqual(r["W1"]["companion_ids"] + r["W2"]["companion_ids"], [])
+
 
 class ThemeTests(unittest.TestCase):
     def test_rare_topics_fold_into_other_and_missing_topics_are_kept(self):
@@ -137,6 +164,23 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             check_shrink(previous, 80)
 
+    def test_dangling_merge_link_is_reported_not_crashed(self):
+        self.records[0]["duplicate_of"] = "W999"
+        self.records[0]["counted"] = False
+        with self.assertRaises(ValidationError) as caught:
+            check(self.records, self.themes, raw_count=2)
+        self.assertTrue(any("missing record W999" in p for p in caught.exception.problems))
+
+    def test_one_way_link_from_the_kept_side_fails(self):
+        self.records[0]["version_ids"] = ["W2"]
+        with self.assertRaises(ValidationError):
+            check(self.records, self.themes, raw_count=2)
+
+    def test_incomplete_fetch_is_refused(self):
+        check_fetch({"requested": 3, "returned": 3, "missing_ids": []})
+        with self.assertRaises(ValidationError):
+            check_fetch({"requested": 3, "returned": 2, "missing_ids": ["W3"]})
+
 
 class BuildTests(unittest.TestCase):
     def test_build_is_byte_identical_for_the_same_snapshot_and_refuses_a_bad_refresh(self):
@@ -153,7 +197,8 @@ class BuildTests(unittest.TestCase):
                 with gzip.open(raw / name / "works.jsonl.gz", "wt") as fh:
                     for i in range(count):
                         fh.write(json.dumps(work(f"W{i}", f"Paper {i}")) + "\n")
-                (raw / name / "fetch.json").write_text(json.dumps({"fetched_at": "2026-01-01T00:00:00Z", "requested": 20, "returned": count, "missing_ids": []}))
+                # s2 is a complete fetch of a collection that shrank by half.
+                (raw / name / "fetch.json").write_text(json.dumps({"fetched_at": "2026-01-01T00:00:00Z", "requested": count, "returned": count, "missing_ids": []}))
 
             out = tmp / "out"
             with mock.patch.object(cli, "COLLECTION_FILE", collection), mock.patch.object(cli, "RAW_DIR", raw):

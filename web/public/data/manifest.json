@@ -14,13 +14,19 @@
   "counts": {
     "companions": 28,
     "companions_linked": 2,
-    "duplicates_merged": 0,
-    "publications": 272,
+    "duplicates_merged": 1,
+    "publications": 271,
     "records": 300
   },
   "files": {
-    "publications.json": "1fcadcb6c7c5f8f3c3afbfad49297e2f68e177507367cf26cc860e4e04d5e9b0",
-    "themes.json": "403a028736b6e1dcba4c3fbb59be1916fae757e74a2fba96d74a1b09db2e5bc5"
+    "publications": {
+      "path": "publications.1dc868ee36f0d527.json",
+      "sha256": "1dc868ee36f0d5278d94e945576a964429441d9b1b65622bf274fad92913952a"
+    },
+    "themes": {
+      "path": "themes.c5c368620b1daad3.json",
+      "sha256": "c5c368620b1daad34feea84702993dbc4b657ddc3e8a1e4c6ace5233fd51f868"
+    }
   },
   "flags": {
     "date_may_be_year_only": {
@@ -30,6 +36,10 @@
     "low_topic_confidence": {
       "count": 23,
       "message": "The topic was assigned automatically with low confidence; treat it as a hint."
+    },
+    "merged_versions": {
+      "count": 1,
+      "message": "Several records describe this same work; they were merged and are listed under Versions."
     },
     "missing_abstract": {
       "count": 61,

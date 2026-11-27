@@ -1,7 +1,7 @@
 {
   "description": "A random sample of 300 works from 2018-2025 whose titles mention single-cell and whose main OpenAlex field is Immunology and Microbiology.",
   "id": "single-cell-immunology",
-  "max_themes": 8,
+  "max_themes": 10,
   "members": [
     "W2773984687",
     "W2775205191",

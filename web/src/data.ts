@@ -1,4 +1,4 @@
-import { SCHEMA_VERSION, type Dataset, type Manifest, type PublicationRecord, type Theme } from "./types";
+import { SCHEMA_VERSION, type DataFile, type Dataset, type Manifest, type PublicationRecord, type Theme } from "./types";
 
 const DATA_URL = `${import.meta.env.BASE_URL}data/`;
 
@@ -34,8 +34,9 @@ async function sha256(text: string): Promise<string | null> {
 /**
  * Load the manifest, then the files it names, and check they belong together.
  *
- * The manifest is always revalidated; data files are requested by content hash,
- * so caches can keep them forever and a reader never mixes two versions.
+ * The manifest is always revalidated. Data files carry their content hash in
+ * their name, so caches can keep them forever, a new release never overwrites
+ * a file a reader already has, and the two can never be mixed.
  */
 export async function loadDataset(): Promise<Dataset> {
   const manifest = JSON.parse(await fetchText("manifest.json", "no-cache")) as Manifest;
@@ -46,23 +47,21 @@ export async function loadDataset(): Promise<Dataset> {
     );
   }
 
-  const load = async (name: string) => {
-    const expected = manifest.files[name];
-    const url = `${name}?v=${expected.slice(0, 16)}`;
-    let text = await fetchText(url, "default");
+  const load = async ({ path, sha256: expected }: DataFile) => {
+    let text = await fetchText(path, "default");
     const first = await sha256(text);
     if (first !== null && first !== expected) {
-      // A cache may hold a bad copy under this URL; ask the origin directly once.
-      text = await fetchText(url, "reload");
+      // The browser cache may hold a truncated copy; ask the server directly once.
+      text = await fetchText(path, "reload");
       const actual = await sha256(text);
       if (actual !== null && actual !== expected) {
-        throw new DataLoadError("The data is being updated right now, so its files do not match yet. Try again in a minute.", true);
+        throw new DataLoadError("A data file arrived damaged or incomplete, so nothing is shown rather than wrong numbers. Try again.", true);
       }
     }
     return JSON.parse(text);
   };
 
-  const [publications, themes] = await Promise.all([load("publications.json"), load("themes.json")]);
+  const [publications, themes] = await Promise.all([load(manifest.files.publications), load(manifest.files.themes)]);
   const records = publications.records as PublicationRecord[];
   return {
     manifest,
