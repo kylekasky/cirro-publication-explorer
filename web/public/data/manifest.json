@@ -1,0 +1,68 @@
+{
+  "collection": {
+    "description": "A random sample of 300 works from 2018-2025 whose titles mention single-cell and whose main OpenAlex field is Immunology and Microbiology.",
+    "id": "single-cell-immunology",
+    "selected_at": "2026-11-27",
+    "source": {
+      "api": "https://api.openalex.org/works",
+      "filter": "publication_year:2018-2025,title.search:single-cell,primary_topic.field.id:24",
+      "sample_size": 300,
+      "seed": 2026
+    },
+    "title": "Single-cell immunology, 2018-2025"
+  },
+  "counts": {
+    "companions": 28,
+    "companions_linked": 2,
+    "duplicates_merged": 0,
+    "publications": 272,
+    "records": 300
+  },
+  "files": {
+    "publications.json": "1fcadcb6c7c5f8f3c3afbfad49297e2f68e177507367cf26cc860e4e04d5e9b0",
+    "themes.json": "403a028736b6e1dcba4c3fbb59be1916fae757e74a2fba96d74a1b09db2e5bc5"
+  },
+  "flags": {
+    "date_may_be_year_only": {
+      "count": 14,
+      "message": "Only the year is reliable; the source date is January 1, which usually stands in for an unknown day."
+    },
+    "low_topic_confidence": {
+      "count": 23,
+      "message": "The topic was assigned automatically with low confidence; treat it as a hint."
+    },
+    "missing_abstract": {
+      "count": 61,
+      "message": "The source has no abstract for this record."
+    },
+    "missing_doi": {
+      "count": 15,
+      "message": "No DOI is registered, so the record cannot be cross-checked against publisher metadata."
+    },
+    "missing_venue": {
+      "count": 3,
+      "message": "The source does not say where this was published."
+    },
+    "non_english": {
+      "count": 4,
+      "message": "Not written in English."
+    },
+    "unlinked_companion": {
+      "count": 26,
+      "message": "This record is about another work that is not in the collection."
+    }
+  },
+  "schema_version": 1,
+  "snapshot": {
+    "fetched_at": "2026-11-27T15:19:53Z",
+    "id": "20261127T151953Z",
+    "missing_ids": [],
+    "requested": 300,
+    "returned": 300,
+    "source": "OpenAlex works API"
+  },
+  "years": [
+    2018,
+    2025
+  ]
+}
