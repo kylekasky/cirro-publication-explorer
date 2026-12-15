@@ -20,8 +20,8 @@
   },
   "files": {
     "publications": {
-      "path": "publications.1dc868ee36f0d527.json",
-      "sha256": "1dc868ee36f0d5278d94e945576a964429441d9b1b65622bf274fad92913952a"
+      "path": "publications.cd2ead32ef9cf2f7.json",
+      "sha256": "cd2ead32ef9cf2f728ffd9ff49c243a4bf8d4c2cb6febddfc000049e7795b773"
     },
     "themes": {
       "path": "themes.c5c368620b1daad3.json",
@@ -64,8 +64,8 @@
   },
   "schema_version": 1,
   "snapshot": {
-    "fetched_at": "2026-11-27T15:19:53Z",
-    "id": "20261127T151953Z",
+    "fetched_at": "2026-12-15T01:35:38Z",
+    "id": "20261215T013538Z",
     "missing_ids": [],
     "requested": 300,
     "returned": 300,
