@@ -20,12 +20,12 @@
   },
   "files": {
     "publications": {
-      "path": "publications.cd2ead32ef9cf2f7.json",
-      "sha256": "cd2ead32ef9cf2f728ffd9ff49c243a4bf8d4c2cb6febddfc000049e7795b773"
+      "path": "publications.d36e4b22e85b71e6.json",
+      "sha256": "d36e4b22e85b71e62ba3e738df1bc7dfc54c753ab322f768e1f62ff8a58028a4"
     },
     "themes": {
-      "path": "themes.c5c368620b1daad3.json",
-      "sha256": "c5c368620b1daad34feea84702993dbc4b657ddc3e8a1e4c6ace5233fd51f868"
+      "path": "themes.2e843894d1a8ba66.json",
+      "sha256": "2e843894d1a8ba662944c14651afb68e1d2d9b278979aa9c7ccf7f7dde6bc662"
     }
   },
   "flags": {
@@ -42,7 +42,7 @@
       "message": "Several records describe this same work; they were merged and are listed under Versions."
     },
     "missing_abstract": {
-      "count": 61,
+      "count": 60,
       "message": "The source has no abstract for this record."
     },
     "missing_doi": {
@@ -64,8 +64,8 @@
   },
   "schema_version": 1,
   "snapshot": {
-    "fetched_at": "2026-12-15T01:35:38Z",
-    "id": "20261215T013538Z",
+    "fetched_at": "2026-12-21T15:12:16Z",
+    "id": "20261221T151216Z",
     "missing_ids": [],
     "requested": 300,
     "returned": 300,
