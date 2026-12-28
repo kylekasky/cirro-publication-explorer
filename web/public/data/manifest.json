@@ -20,8 +20,8 @@
   },
   "files": {
     "publications": {
-      "path": "publications.d36e4b22e85b71e6.json",
-      "sha256": "d36e4b22e85b71e62ba3e738df1bc7dfc54c753ab322f768e1f62ff8a58028a4"
+      "path": "publications.b87fadccbcd87900.json",
+      "sha256": "b87fadccbcd879001fc0b7dd866daf0cadbe6792b4c0fa466e7b49f4da02e9f6"
     },
     "themes": {
       "path": "themes.2e843894d1a8ba66.json",
@@ -30,7 +30,7 @@
   },
   "flags": {
     "date_may_be_year_only": {
-      "count": 14,
+      "count": 13,
       "message": "Only the year is reliable; the source date is January 1, which usually stands in for an unknown day."
     },
     "low_topic_confidence": {
@@ -54,7 +54,7 @@
       "message": "The source does not say where this was published."
     },
     "non_english": {
-      "count": 4,
+      "count": 2,
       "message": "Not written in English."
     },
     "unlinked_companion": {
@@ -64,15 +64,15 @@
   },
   "schema_version": 1,
   "snapshot": {
-    "fetched_at": "2026-12-21T15:12:16Z",
-    "id": "20261221T151216Z",
+    "fetched_at": "2026-12-28T16:33:37Z",
+    "id": "20261228T163337Z",
     "missing_ids": [],
     "requested": 300,
     "returned": 300,
     "source": "OpenAlex works API"
   },
   "years": [
-    2018,
+    1982,
     2025
   ]
 }
